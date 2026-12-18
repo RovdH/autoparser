@@ -25,6 +25,8 @@ import java.nio.file.Paths;
 import java.time.LocalDate;
 import java.util.Comparator;
 import java.util.List;
+import java.util.HashMap;
+import java.util.Map;
 
 @Service
 public class DocumentService {
@@ -49,6 +51,17 @@ public class DocumentService {
                     + formatDateRange(from, to) + ".");
         }
 
+        Map<String, Integer> productCounts = new HashMap<>();
+        for (OrderDto order : orders) {
+            List<LineItem> items = order.getLineItems() != null ? order.getLineItems() : List.of();
+            for (int pi = 0; pi < items.size(); pi++) {
+                LineItem item = items.get(pi);
+                String message = getPersonalMessage(item, pi == 0 ? order.getCustomerNote() : null);
+                productCounts.merge(productGroupKey(order, item, message), quantity(item), Integer::sum);
+            }
+        }
+        Map<String, Integer> printedCounts = new HashMap<>();
+
         XWPFDocument document = new XWPFDocument();
 
         for (int i = 0; i < orders.size(); i++) {
@@ -60,15 +73,15 @@ public class DocumentService {
             for (int pi = 0; pi < items.size(); pi++) {
                 LineItem item = items.get(pi);
 
-                // Vanaf het 2e product: nieuwe pagina binnen dezelfde order
-                if (pi > 0) {
-                    XWPFParagraph pageBreak = document.createParagraph();
-                    pageBreak.setPageBreak(true);
+                for (int copy = 0; copy < quantity(item); copy++) {
+                    // Iedere identieke productkaart krijgt een eigen pagina.
+                    if (pi > 0 || copy > 0) {
+                        XWPFParagraph pageBreak = document.createParagraph();
+                        pageBreak.setPageBreak(true);
+                    }
 
-                }
-
-                addPersonalMessageBlock(document, getPersonalMessage(item,
-                        pi == 0 ? order.getCustomerNote() : null));
+                    addPersonalMessageBlock(document, getPersonalMessage(item,
+                            pi == 0 ? order.getCustomerNote() : null));
 
                 // --- Product title ---
                 String productTitle = "";
@@ -117,13 +130,19 @@ public class DocumentService {
                 // --- Witregel onder de beschrijving ---
                 addEmptyParagraph(document, ParagraphAlignment.CENTER);
 
-                // --- Ordernummer in klein, lichtgrijs font onderaan dit productblok ---
+                // --- Ordernummer en volgnummer in klein, lichtgrijs font onderaan dit productblok ---
+                String groupKey = productGroupKey(order, item,
+                        getPersonalMessage(item, pi == 0 ? order.getCustomerNote() : null));
+                int copyNumber = printedCounts.merge(groupKey, 1, Integer::sum);
+                int totalCopies = productCounts.getOrDefault(groupKey, 1);
                 XWPFParagraph orderInfoParagraph = document.createParagraph();
                 orderInfoParagraph.setAlignment(ParagraphAlignment.CENTER);
                 XWPFRun orderRun = orderInfoParagraph.createRun();
-                orderRun.setText("Order: " + order.getId());
+                orderRun.setText((totalCopies > 1 ? copyNumber + " van " + totalCopies + " · " : "")
+                        + "Order: " + order.getId());
                 orderRun.setFontSize(8);
                 orderRun.setColor("888888");
+                }
             }
 
             // Pagina-einde na elke order, behalve de laatste order
@@ -146,6 +165,26 @@ public class DocumentService {
 
         return outputFile;
     }
+
+    private int quantity(LineItem item) {
+        return item != null && item.getQuantity() != null ? Math.max(1, item.getQuantity()) : 1;
+    }
+
+    private String productGroupKey(OrderDto order, LineItem item, String personalMessage) {
+        OrderDto.Address address = order.getShipping() != null ? order.getShipping() : order.getBilling();
+        String addressKey = address == null ? "order-" + order.getId() : String.join("|",
+                safe(address.getAddress1()), safe(address.getAddress2()), safe(address.getPostcode()),
+                safe(address.getCity()))
+                .toLowerCase();
+        String productKey = item == null ? "unknown" : item.getProductId() != null
+                ? "id-" + item.getProductId() : "name-" + safe(item.getName()).toLowerCase();
+        String deliveryDate = orderService.getDeliveryDate(order).map(LocalDate::toString).orElse("");
+        String messageKey = StringEscapeUtils.unescapeHtml4(safe(personalMessage))
+                .replace('\u00A0', ' ').trim();
+        return addressKey + "::" + productKey + "::" + deliveryDate + "::" + messageKey;
+    }
+
+    private String safe(String value) { return value == null ? "" : value.trim(); }
 
     private String getPersonalMessage(LineItem item, String legacyCustomerNote) {
         if (item == null || item.getMetaData() == null) {

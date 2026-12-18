@@ -32,6 +32,11 @@ public class OrderController {
         return orderService.getProcessingOrders();
     }
 
+    @GetMapping("/orders/open")
+    public List<OrderDto> getOpenOrders() {
+        return orderService.getOpenOrders();
+    }
+
     @GetMapping({"/orders", "/orders/by-delivery-date"})
     public List<OrderDto> getByDeliveryDate(
             @RequestParam @DateTimeFormat(iso = DateTimeFormat.ISO.DATE) LocalDate from,

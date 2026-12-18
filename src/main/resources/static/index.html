@@ -167,11 +167,38 @@
         .status.success { color: var(--success); background: #eaf5ee; }
         .status.error { color: var(--danger); background: #f9eae8; }
 
+        .tabs { display: flex; gap: 8px; margin: 0 0 14px; }
+        .tabs button { min-height: 40px; padding: 8px 14px; background: #e9e1dc; color: var(--ink); }
+        .tabs button[aria-selected="true"] { background: var(--wine); color: white; }
+        .orders-toolbar { display: flex; justify-content: space-between; align-items: center; gap: 12px; margin: 18px 0 12px; }
+        .main-tabs { display: flex; gap: 10px; margin: 26px 0 18px; border-bottom: 1px solid var(--line); }
+        .main-tabs button { border-radius: 9px 9px 0 0; background: transparent; color: var(--muted); border-bottom: 3px solid transparent; }
+        .main-tabs button[aria-selected="true"] { color: var(--wine); background: white; border-bottom-color: var(--wine); }
+        [hidden] { display: none !important; }
+        .orders-toolbar p { margin: 0; color: var(--muted); }
+        .orders-list { display: grid; gap: 10px; }
+        .order-row { border: 1px solid var(--line); border-radius: 12px; background: white; overflow: hidden; }
+        .order-row summary { display: flex; justify-content: space-between; align-items: center; gap: 12px; padding: 15px 17px; cursor: pointer; list-style: none; }
+        .order-row summary::-webkit-details-marker { display: none; }
+        .order-title { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; font-weight: 750; }
+        .order-meta { color: var(--muted); font-size: .9rem; font-weight: 500; }
+        .order-meta-stack { display: grid; gap: 4px; color: var(--muted); font-size: .85rem; text-align: right; }
+        .product-count { color: var(--muted); font-size: .85rem; font-weight: 600; }
+        .badge { padding: 5px 9px; border-radius: 999px; background: #f3eadf; color: #76521f; font-size: .76rem; font-weight: 800; white-space: nowrap; }
+        .badge.processing { background: #e8f1fb; color: #285982; }
+        .order-details { padding: 0 17px 16px; border-top: 1px solid var(--line); }
+        .order-details ul { padding-left: 20px; margin: 12px 0; }
+        .order-details li { margin: 8px 0; }
+        .message-preview { margin: 6px 0 0; padding: 9px 11px; border-left: 3px solid var(--wine); background: var(--soft); white-space: pre-wrap; color: var(--ink); }
+        .empty-orders { padding: 24px; border-radius: 12px; background: var(--soft); color: var(--muted); text-align: center; }
+
         @media (max-width: 680px) {
             main { padding-top: 34px; }
             .grid, .fields { grid-template-columns: 1fr; }
             .card.wide { grid-column: auto; }
             .completion-row { align-items: stretch; flex-direction: column; }
+            .order-row summary, .orders-toolbar { align-items: flex-start; flex-direction: column; }
+            .order-meta-stack { text-align: left; }
         }
     </style>
 </head>
@@ -183,6 +210,12 @@
         <p class="intro">Download productbeschrijvingen per bezorgdatum en meld de pakketten van morgen gereed zodra ze zijn verwerkt.</p>
     </header>
 
+    <nav class="main-tabs" role="tablist" aria-label="Hoofdnavigatie">
+        <button type="button" role="tab" aria-selected="false" data-panel="printPanel">Orderuitdraai</button>
+        <button type="button" role="tab" aria-selected="true" data-panel="ordersPanel">Openstaande orders</button>
+    </nav>
+
+    <section id="printPanel" hidden>
     <section class="grid" aria-label="Orderacties">
         <article class="card">
             <h2>Morgen bezorgen</h2>
@@ -219,12 +252,41 @@
     </section>
 
     <div class="status" id="status" role="status" aria-live="polite"></div>
+    </section>
+
+    <section id="ordersPanel">
+        <article class="card">
+            <h2>Openstaande bestellingen</h2>
+            <p>Orders die in de gekozen periode nog in behandeling zijn of in de wacht staan.</p>
+            <div class="fields" style="margin-top: 16px">
+                <label>Bezorgdatum vanaf<input type="date" id="ordersFrom"></label>
+                <label>Bezorgdatum tot en met<input type="date" id="ordersTo"></label>
+            </div>
+            <div class="tabs" role="tablist" aria-label="Filter bestellingen">
+                <button type="button" role="tab" aria-selected="true" data-status="all">Alle <span id="countAll"></span></button>
+                <button type="button" role="tab" aria-selected="false" data-status="processing">In behandeling <span id="countProcessing"></span></button>
+                <button type="button" role="tab" aria-selected="false" data-status="on-hold">In de wacht <span id="countHold"></span></button>
+            </div>
+            <div class="orders-toolbar"><p id="ordersSummary">Openstaande bestellingen worden opgehaald…</p><button type="button" class="secondary" id="refreshOrders">Vernieuwen</button></div>
+            <div class="orders-list" id="ordersList" aria-live="polite"></div>
+        </article>
+    </section>
 </main>
 
 <script>
     const statusBox = document.getElementById('status');
     const completeButton = document.getElementById('completeTomorrow');
     const previewText = document.getElementById('completionPreview');
+    const ordersList = document.getElementById('ordersList');
+    let openOrders = [];
+    let selectedStatus = 'all';
+
+    document.querySelectorAll('[data-panel]').forEach(tab => tab.addEventListener('click', () => {
+        const selected = tab.dataset.panel;
+        document.querySelectorAll('[data-panel]').forEach(item => item.setAttribute('aria-selected', String(item === tab)));
+        document.getElementById('printPanel').hidden = selected !== 'printPanel';
+        document.getElementById('ordersPanel').hidden = selected !== 'ordersPanel';
+    }));
 
     function amsterdamTodayParts() {
         const parts = new Intl.DateTimeFormat('en', {
@@ -241,6 +303,13 @@
     }
 
     const tomorrow = tomorrowIso();
+    const ordersFrom = new Date(tomorrow + 'T12:00:00Z');
+    ordersFrom.setUTCDate(ordersFrom.getUTCDate() - 1);
+    const ordersTo = new Date(ordersFrom);
+    ordersTo.setUTCDate(ordersTo.getUTCDate() + 6);
+    const toIsoDate = date => date.toISOString().slice(0, 10);
+    document.getElementById('ordersFrom').value = toIsoDate(ordersFrom);
+    document.getElementById('ordersTo').value = toIsoDate(ordersTo);
     document.getElementById('tomorrowLabel').textContent = new Intl.DateTimeFormat('nl-NL', {
         weekday: 'long', day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'
     }).format(new Date(tomorrow + 'T12:00:00Z'));
@@ -250,6 +319,102 @@
         statusBox.textContent = message;
         statusBox.className = `status visible ${type}`;
     }
+
+    function personalMessage(item, order, index) {
+        const meta = item.meta_data || item.metaData || [];
+        const entry = meta.find(value => (value.key || '').trim().toLowerCase() === 'persoonlijke boodschap' && value.value);
+        return entry ? String(entry.value) : (index === 0 ? (order.customer_note || order.customerNote || '') : '');
+    }
+
+    function formatDate(date) {
+        if (!date) return 'Geen bezorgdatum';
+        const parsed = new Date(`${date}T12:00:00Z`);
+        return Number.isNaN(parsed.getTime()) ? date : new Intl.DateTimeFormat('nl-NL', {day: 'numeric', month: 'long', year: 'numeric', timeZone: 'UTC'}).format(parsed);
+    }
+
+    function formatOrderDate(date) {
+        if (!date) return 'Onbekende orderdatum';
+        const parsed = new Date(date);
+        return Number.isNaN(parsed.getTime()) ? date : new Intl.DateTimeFormat('nl-NL', {
+            day: 'numeric', month: 'short', year: 'numeric', hour: '2-digit', minute: '2-digit'
+        }).format(parsed);
+    }
+
+    function renderOrders() {
+        const from = document.getElementById('ordersFrom').value;
+        const to = document.getElementById('ordersTo').value;
+        const inRange = openOrders.filter(order => order.deliveryDate
+            && (!from || order.deliveryDate >= from) && (!to || order.deliveryDate <= to));
+        const visible = selectedStatus === 'all' ? inRange : inRange.filter(order => order.status === selectedStatus);
+        document.getElementById('countAll').textContent = `(${inRange.length})`;
+        document.getElementById('countProcessing').textContent = `(${inRange.filter(order => order.status === 'processing').length})`;
+        document.getElementById('countHold').textContent = `(${inRange.filter(order => order.status === 'on-hold').length})`;
+        document.getElementById('ordersSummary').textContent = `${visible.length} bestelling${visible.length === 1 ? '' : 'en'}`;
+        ordersList.replaceChildren();
+        if (!visible.length) {
+            const empty = document.createElement('div'); empty.className = 'empty-orders';
+            empty.textContent = openOrders.length ? 'Geen bestellingen in deze status.' : 'Er zijn geen openstaande bestellingen.';
+            ordersList.append(empty); return;
+        }
+        visible.forEach(order => {
+            const details = document.createElement('details'); details.className = 'order-row';
+            const summary = document.createElement('summary');
+            const title = document.createElement('span'); title.className = 'order-title';
+            const id = document.createElement('span'); id.textContent = `Order #${order.id}`;
+            const items = order.line_items || order.lineItems || [];
+            const totalQuantity = items.reduce((total, item) => total + Number(item.quantity || 1), 0);
+            const productCount = document.createElement('span'); productCount.className = 'product-count';
+            productCount.textContent = `${totalQuantity} product${totalQuantity === 1 ? '' : 'en'}`;
+            const dates = document.createElement('span'); dates.className = 'order-meta-stack';
+            const orderDate = document.createElement('span'); orderDate.textContent = `Besteld: ${formatOrderDate(order.date_created || order.dateCreated)}`;
+            const deliveryDate = document.createElement('span'); deliveryDate.textContent = `Bezorging: ${formatDate(order.deliveryDate)}`;
+            dates.append(orderDate, deliveryDate);
+            const badge = document.createElement('span'); badge.className = `badge ${order.status === 'processing' ? 'processing' : ''}`;
+            badge.textContent = order.status === 'processing' ? 'In behandeling' : 'In de wacht';
+            title.append(id, badge, productCount); summary.append(title, dates); details.append(summary);
+            const content = document.createElement('div'); content.className = 'order-details';
+            if (!items.length) { const p = document.createElement('p'); p.textContent = 'Geen productregels gevonden.'; content.append(p); }
+            const list = document.createElement('ul');
+            items.forEach((item, index) => {
+                const li = document.createElement('li');
+                const name = document.createElement('strong'); name.textContent = `${item.quantity || 1} × ${item.name || 'Product'}`; li.append(name);
+                const message = personalMessage(item, order, index);
+                if (message) { const quote = document.createElement('div'); quote.className = 'message-preview'; quote.textContent = message; li.append(quote); }
+                list.append(li);
+            });
+            if (items.length) content.append(list);
+            const address = order.shipping || order.billing;
+            if (address) {
+                const destination = [address.first_name || address.firstName, address.last_name || address.lastName, address.address_1 || address.address1, address.address_2 || address.address2, address.postcode, address.city].filter(Boolean).join(', ');
+                if (destination) { const p = document.createElement('p'); p.className = 'order-meta'; p.textContent = destination; content.append(p); }
+            }
+            details.append(content); ordersList.append(details);
+        });
+    }
+
+    async function loadOpenOrders() {
+        const button = document.getElementById('refreshOrders'); button.disabled = true;
+        document.getElementById('ordersSummary').textContent = 'Openstaande bestellingen worden opgehaald…';
+        try {
+            const response = await fetch('/orders/open');
+            if (!response.ok) throw new Error(await responseMessage(response));
+            openOrders = await response.json();
+            openOrders.sort((a, b) => (a.deliveryDate || '9999').localeCompare(b.deliveryDate || '9999') || a.id - b.id);
+            renderOrders();
+        } catch (error) {
+            document.getElementById('ordersSummary').textContent = 'Bestellingen ophalen is mislukt.';
+            showStatus(error.message, 'error');
+        } finally { button.disabled = false; }
+    }
+
+    document.querySelectorAll('[data-status]').forEach(button => button.addEventListener('click', () => {
+        selectedStatus = button.dataset.status;
+        document.querySelectorAll('[data-status]').forEach(tab => tab.setAttribute('aria-selected', String(tab === button)));
+        renderOrders();
+    }));
+    document.getElementById('refreshOrders').addEventListener('click', loadOpenOrders);
+    document.getElementById('ordersFrom').addEventListener('change', renderOrders);
+    document.getElementById('ordersTo').addEventListener('change', renderOrders);
 
     async function responseMessage(response) {
         try {
@@ -360,6 +525,7 @@
     });
 
     refreshCompletionPreview();
+    loadOpenOrders();
 </script>
 </body>
 </html>

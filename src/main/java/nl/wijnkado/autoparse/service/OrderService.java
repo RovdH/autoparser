@@ -60,6 +60,15 @@ public class OrderService {
      * Haal alle 'processing' orders op als DTO's.
      */
  public List<OrderDto> getProcessingOrders() {
+    return getOrdersByStatus("processing");
+}
+
+    /** Open WooCommerce orders that still need attention in the frontend. */
+    public List<OrderDto> getOpenOrders() {
+        return getOrdersByStatus("processing,on-hold");
+    }
+
+    private List<OrderDto> getOrdersByStatus(String status) {
     if (baseUrl == null || baseUrl.isBlank()) {
         throw new IllegalStateException("Config error: woocommerce.base-url not set");
     }
@@ -72,7 +81,7 @@ public class OrderService {
         while (true) {
             URI uri = UriComponentsBuilder
                     .fromUriString(baseUrl + "/orders")
-                    .queryParam("status", "processing")
+                    .queryParam("status", status)
                     .queryParam("per_page", pageSize)
                     .queryParam("page", page)
                     .queryParam("consumer_key", consumerKey)
@@ -97,10 +106,7 @@ public class OrderService {
             page++;
         }
 
-        // Handige debug om te checken of 41911 er nu tussen zit
-        System.out.println("Totaal processing orders uit Woo: " + allOrders.size());
-        System.out.println("IDs: " + allOrders.stream().map(OrderDto::getId).toList());
-
+        allOrders.forEach(order -> order.setDeliveryDate(getDeliveryDate(order).orElse(null)));
         return allOrders;
     } catch (HttpStatusCodeException e) {
         throw new RuntimeException("WooCommerce API error: " + e.getStatusCode()
