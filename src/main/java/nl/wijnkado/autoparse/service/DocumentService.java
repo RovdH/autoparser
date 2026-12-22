@@ -57,7 +57,7 @@ public class DocumentService {
             for (int pi = 0; pi < items.size(); pi++) {
                 LineItem item = items.get(pi);
                 String message = getPersonalMessage(item, pi == 0 ? order.getCustomerNote() : null);
-                productCounts.merge(productGroupKey(order, item, message), quantity(item), Integer::sum);
+                productCounts.merge(productGroupKey(order), quantity(item), Integer::sum);
             }
         }
         Map<String, Integer> printedCounts = new HashMap<>();
@@ -131,8 +131,7 @@ public class DocumentService {
                 addEmptyParagraph(document, ParagraphAlignment.CENTER);
 
                 // --- Ordernummer en volgnummer in klein, lichtgrijs font onderaan dit productblok ---
-                String groupKey = productGroupKey(order, item,
-                        getPersonalMessage(item, pi == 0 ? order.getCustomerNote() : null));
+                String groupKey = productGroupKey(order);
                 int copyNumber = printedCounts.merge(groupKey, 1, Integer::sum);
                 int totalCopies = productCounts.getOrDefault(groupKey, 1);
                 XWPFParagraph orderInfoParagraph = document.createParagraph();
@@ -170,21 +169,9 @@ public class DocumentService {
         return item != null && item.getQuantity() != null ? Math.max(1, item.getQuantity()) : 1;
     }
 
-    private String productGroupKey(OrderDto order, LineItem item, String personalMessage) {
-        OrderDto.Address address = order.getShipping() != null ? order.getShipping() : order.getBilling();
-        String addressKey = address == null ? "order-" + order.getId() : String.join("|",
-                safe(address.getAddress1()), safe(address.getAddress2()), safe(address.getPostcode()),
-                safe(address.getCity()))
-                .toLowerCase();
-        String productKey = item == null ? "unknown" : item.getProductId() != null
-                ? "id-" + item.getProductId() : "name-" + safe(item.getName()).toLowerCase();
-        String deliveryDate = orderService.getDeliveryDate(order).map(LocalDate::toString).orElse("");
-        String messageKey = StringEscapeUtils.unescapeHtml4(safe(personalMessage))
-                .replace('\u00A0', ' ').trim();
-        return addressKey + "::" + productKey + "::" + deliveryDate + "::" + messageKey;
+    private String productGroupKey(OrderDto order) {
+        return "order-" + order.getId();
     }
-
-    private String safe(String value) { return value == null ? "" : value.trim(); }
 
     private String getPersonalMessage(LineItem item, String legacyCustomerNote) {
         if (item == null || item.getMetaData() == null) {

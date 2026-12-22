@@ -20,7 +20,7 @@ import static org.mockito.Mockito.when;
 class DocumentServiceTest {
 
     @Test
-    void numbersSameProductAcrossSeparateMatchingOrders() throws Exception {
+    void doesNotNumberSameProductAcrossSeparateOrders() throws Exception {
         LocalDate deliveryDate = LocalDate.of(2027, 1, 5);
         OrderService orderService = mock(OrderService.class);
         ProductService productService = mock(ProductService.class);
@@ -37,15 +37,78 @@ class DocumentServiceTest {
             List<String> paragraphs = document.getParagraphs().stream()
                     .map(p -> p.getText().trim())
                     .toList();
-            assertTrue(paragraphs.contains("1 van 2 · Order: 1001"));
-            assertTrue(paragraphs.contains("2 van 2 · Order: 1002"));
+            assertTrue(paragraphs.contains("Order: 1001"));
+            assertTrue(paragraphs.contains("Order: 1002"));
+            assertTrue(paragraphs.stream().noneMatch(text -> text.contains(" van ")));
             assertEquals(2, paragraphs.stream().filter("test"::equals).count());
         } finally {
             Files.deleteIfExists(documentPath);
         }
     }
 
+    @Test
+    void numbersRepeatedProductWithinOneOrder() throws Exception {
+        LocalDate deliveryDate = LocalDate.of(2027, 1, 5);
+        OrderService orderService = mock(OrderService.class);
+        ProductService productService = mock(ProductService.class);
+        when(orderService.getProcessingOrdersByDeliveryDate(deliveryDate, deliveryDate))
+                .thenReturn(List.of(order(1003L, deliveryDate, 2)));
+        when(orderService.getDeliveryDate(any())).thenReturn(java.util.Optional.of(deliveryDate));
+        when(productService.getProductById(anyLong())).thenReturn(new ProductDto());
+
+        Path documentPath = new DocumentService(orderService, productService)
+                .generateOrdersDocument(deliveryDate, deliveryDate);
+        try (XWPFDocument document = new XWPFDocument(Files.newInputStream(documentPath))) {
+            List<String> paragraphs = document.getParagraphs().stream()
+                    .map(p -> p.getText().trim())
+                    .toList();
+            assertTrue(paragraphs.contains("1 van 2 · Order: 1003"));
+            assertTrue(paragraphs.contains("2 van 2 · Order: 1003"));
+        } finally {
+            Files.deleteIfExists(documentPath);
+        }
+    }
+
+    @Test
+    void numbersDifferentProductsWithinOneOrderTogether() throws Exception {
+        LocalDate deliveryDate = LocalDate.of(2027, 1, 5);
+        OrderService orderService = mock(OrderService.class);
+        ProductService productService = mock(ProductService.class);
+        OrderDto order = order(1004L, deliveryDate);
+        OrderDto.LineItem secondWine = new OrderDto.LineItem();
+        secondWine.setName("Andere wijn");
+        secondWine.setProductId(56L);
+        secondWine.setQuantity(1);
+        OrderDto.MetaData message = new OrderDto.MetaData();
+        message.setKey("Persoonlijke boodschap");
+        message.setValue("test");
+        secondWine.setMetaData(List.of(message));
+        order.setLineItems(List.of(order.getLineItems().getFirst(), secondWine));
+        when(orderService.getProcessingOrdersByDeliveryDate(deliveryDate, deliveryDate))
+                .thenReturn(List.of(order));
+        when(orderService.getDeliveryDate(any())).thenReturn(java.util.Optional.of(deliveryDate));
+        when(productService.getProductById(anyLong())).thenReturn(new ProductDto());
+
+        Path documentPath = new DocumentService(orderService, productService)
+                .generateOrdersDocument(deliveryDate, deliveryDate);
+        try (XWPFDocument document = new XWPFDocument(Files.newInputStream(documentPath))) {
+            List<String> paragraphs = document.getParagraphs().stream()
+                    .map(p -> p.getText().trim())
+                    .toList();
+            assertTrue(paragraphs.contains("1 van 2 · Order: 1004"));
+            assertTrue(paragraphs.contains("2 van 2 · Order: 1004"));
+            assertTrue(paragraphs.contains("Dezelfde wijn"));
+            assertTrue(paragraphs.contains("Andere wijn"));
+        } finally {
+            Files.deleteIfExists(documentPath);
+        }
+    }
+
     private OrderDto order(long id, LocalDate deliveryDate) {
+        return order(id, deliveryDate, 1);
+    }
+
+    private OrderDto order(long id, LocalDate deliveryDate, int quantity) {
         OrderDto.MetaData date = new OrderDto.MetaData();
         date.setKey("delivery_date");
         date.setValue(deliveryDate.toString());
@@ -61,7 +124,7 @@ class DocumentServiceTest {
         OrderDto.LineItem item = new OrderDto.LineItem();
         item.setName("Dezelfde wijn");
         item.setProductId(55L);
-        item.setQuantity(1);
+        item.setQuantity(quantity);
         item.setMetaData(List.of(message));
 
         OrderDto order = new OrderDto();
